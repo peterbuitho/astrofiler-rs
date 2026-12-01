@@ -604,6 +604,8 @@ pub fn move_file(from: &Path, to: &Path) -> Result<()> {
 /// it, so this function then tries a plain `fsync`. Some filesystems
 /// cannot sync at all (for example GNOME's GVFS). This function then logs
 /// the problem and returns `Ok`, so the copy works as it did before.
+///
+/// Open `file` for writing: Windows refuses to flush a read-only file.
 pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     match file.sync_all() {
         Ok(()) => Ok(()),
@@ -850,7 +852,9 @@ mod tests {
         let p = dir.path().join("a.fits");
         std::fs::write(&p, b"data").unwrap();
         sync_path(&p).unwrap();
-        sync_file(&std::fs::File::open(&p).unwrap()).unwrap();
+        // Windows flushes only files that are open for writing.
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        sync_file(&f).unwrap();
         // Best effort: a missing folder, or a bare file name, must not panic.
         sync_parent(&dir.path().join("missing/x.fits"));
         sync_parent(Path::new("x.fits"));
