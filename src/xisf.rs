@@ -337,7 +337,7 @@ pub fn rewrite_header(path: &Path, header: &Header) -> Result<()> {
     if plan.data_start == Some(plan.prefix.len() as u64) {
         let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
         f.write_all(&plan.prefix)?;
-        f.flush()?;
+        crate::util::sync_file(&f)?;
         return Ok(());
     }
     let tmp = fits::tmp_path(path);
@@ -349,9 +349,11 @@ pub fn rewrite_header(path: &Path, header: &Header) -> Result<()> {
             src.seek(SeekFrom::Start(start))?;
             std::io::copy(&mut src, &mut w)?;
         }
-        w.flush()?;
-        drop(w);
+        let f = w.into_inner().map_err(|e| e.into_error())?;
+        crate::util::sync_file(&f)?;
+        drop(f);
         std::fs::rename(&tmp, path)?;
+        crate::util::sync_parent(path);
         Ok(())
     })();
     if written.is_err() {

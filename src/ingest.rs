@@ -1205,6 +1205,7 @@ fn replace_file(from: &Path, to: &Path, moving: bool) -> Result<()> {
             std::fs::remove_file(to)?;
             std::fs::rename(&tmp, to)?;
         }
+        util::sync_parent(to);
         if moving {
             std::fs::remove_file(from)?;
         }
@@ -1300,7 +1301,10 @@ fn unpack(path: &Path, opts: IngestOptions, work: &Path) -> Result<(Vec<Staged>,
             }
             let (dest, temp) = scratch(name.file_name().unwrap_or_default())?;
             let mut f = std::fs::File::create(&dest)?;
-            if let Err(e) = copy_bounded(&mut entry, &mut f, MAX_UNPACK_BYTES) {
+            // Sync, because the archive may be deleted after the files are filed.
+            let copied = copy_bounded(&mut entry, &mut f, MAX_UNPACK_BYTES)
+                .and_then(|_| Ok(util::sync_file(&f)?));
+            if let Err(e) = copied {
                 drop(f);
                 std::fs::remove_file(&dest).ok();
                 return Err(e);
@@ -1328,7 +1332,9 @@ fn unpack(path: &Path, opts: IngestOptions, work: &Path) -> Result<(Vec<Staged>,
         let (out, temp) = scratch(&name)?;
         let dec = flate2::read::GzDecoder::new(std::fs::File::open(path)?);
         let mut f = std::fs::File::create(&out)?;
-        if let Err(e) = copy_bounded(dec, &mut f, MAX_UNPACK_BYTES) {
+        let copied =
+            copy_bounded(dec, &mut f, MAX_UNPACK_BYTES).and_then(|_| Ok(util::sync_file(&f)?));
+        if let Err(e) = copied {
             drop(f);
             std::fs::remove_file(&out).ok();
             return Err(e);

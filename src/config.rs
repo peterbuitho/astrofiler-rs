@@ -240,7 +240,9 @@ impl Config {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
             }
+            crate::util::sync_path(&tmp)?;
             std::fs::rename(&tmp, &self.path)?;
+            crate::util::sync_parent(&self.path);
             Ok(())
         })();
         if written.is_err() {

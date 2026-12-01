@@ -555,7 +555,7 @@ pub fn copy_file(from: &Path, to: &Path) -> Result<u64> {
                 }
                 Ok(())
             })?;
-            output.flush()?;
+            sync_file(&output)?;
             return Ok(len);
         }
         let mut input = input;
@@ -569,7 +569,7 @@ pub fn copy_file(from: &Path, to: &Path) -> Result<u64> {
             output.write_all(&buf[..n])?;
             total += n as u64;
         }
-        output.flush()?;
+        sync_file(&output)?;
         Ok(total)
     })();
     drop(output);
@@ -588,8 +588,86 @@ pub fn move_file(from: &Path, to: &Path) -> Result<()> {
         return Ok(());
     }
     copy_file(from, to)?;
+    // Delete the original only after the copy and its folder entry are on the disk.
+    sync_parent(to);
     std::fs::remove_file(from)?;
     Ok(())
+}
+
+/// Write the data of `file` to the disk before this function returns.
+///
+/// Call it before you rename a new file over an old one, and before you
+/// delete the original of a copy. Without it, a power cut can leave an
+/// empty or partial file after the original is gone.
+///
+/// On macOS, `File::sync_all` uses `F_FULLFSYNC`. Some SMB mounts refuse
+/// it, so this function then tries a plain `fsync`. Some filesystems
+/// cannot sync at all (for example GNOME's GVFS). This function then logs
+/// the problem and returns `Ok`, so the copy works as it did before.
+pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_all() {
+        Ok(()) => Ok(()),
+        Err(e) if sync_unsupported(&e) => {
+            #[cfg(target_vendor = "apple")]
+            {
+                use std::os::fd::AsRawFd;
+                // SAFETY: `file` keeps the descriptor open during the call.
+                if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+                    return Ok(());
+                }
+            }
+            log::debug!("this filesystem cannot sync files to the disk: {e}");
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Write the data of the file at `path` to the disk. See [`sync_file`].
+pub fn sync_path(path: &Path) -> std::io::Result<()> {
+    // Windows can only flush a file that is open for writing.
+    sync_file(&std::fs::OpenOptions::new().write(true).open(path)?)
+}
+
+/// Write the folder entry of `path` to the disk, after a rename or a new
+/// file in that folder. This is best effort: errors are ignored, because
+/// the file itself is already safe. Windows has no such call, so this does
+/// nothing there.
+pub fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// True if a sync failed because the filesystem does not support it,
+/// not because the data could not be written.
+fn sync_unsupported(e: &std::io::Error) -> bool {
+    if e.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    let codes = [
+        libc::ENOTSUP,
+        libc::EOPNOTSUPP,
+        libc::ENOSYS,
+        libc::ENOTTY,
+        libc::EINVAL,
+    ];
+    // ERROR_INVALID_FUNCTION: the device does not support the call.
+    #[cfg(windows)]
+    let codes = [1];
+    #[cfg(not(any(unix, windows)))]
+    let codes: [i32; 0] = [];
+    e.raw_os_error().is_some_and(|c| codes.contains(&c))
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
@@ -765,6 +843,49 @@ pub fn file_uri(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sync_helpers() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.fits");
+        std::fs::write(&p, b"data").unwrap();
+        sync_path(&p).unwrap();
+        sync_file(&std::fs::File::open(&p).unwrap()).unwrap();
+        // Best effort: a missing folder, or a bare file name, must not panic.
+        sync_parent(&dir.path().join("missing/x.fits"));
+        sync_parent(Path::new("x.fits"));
+        assert!(sync_path(&dir.path().join("missing")).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"data");
+    }
+
+    #[test]
+    fn sync_unsupported_errors() {
+        use super::sync_unsupported;
+        use std::io::{Error, ErrorKind};
+        assert!(sync_unsupported(&Error::from(ErrorKind::Unsupported)));
+        assert!(!sync_unsupported(&Error::from(ErrorKind::PermissionDenied)));
+        #[cfg(unix)]
+        {
+            assert!(sync_unsupported(&Error::from_raw_os_error(libc::ENOTSUP)));
+            assert!(sync_unsupported(&Error::from_raw_os_error(libc::ENOSYS)));
+            // A real write error must still fail the copy.
+            assert!(!sync_unsupported(&Error::from_raw_os_error(libc::EIO)));
+            assert!(!sync_unsupported(&Error::from_raw_os_error(libc::ENOSPC)));
+        }
+    }
+
+    #[test]
+    fn move_file_across_copy_keeps_data() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.fits");
+        let b = dir.path().join("sub/b.fits");
+        std::fs::write(&a, b"frame").unwrap();
+        move_file(&a, &b).unwrap();
+        assert!(!a.exists());
+        assert_eq!(std::fs::read(&b).unwrap(), b"frame");
+    }
+
     #[test]
     fn file_uris() {
         assert_eq!(

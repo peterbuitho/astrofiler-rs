@@ -241,11 +241,15 @@ impl Session {
                         ));
                         continue;
                     }
-                    if let Err(e) = std::fs::rename(&tmp, &local) {
+                    // The telescope copy can be deleted later: put this one on the disk first.
+                    let placed =
+                        crate::util::sync_path(&tmp).and_then(|()| std::fs::rename(&tmp, &local));
+                    if let Err(e) = placed {
                         std::fs::remove_file(&tmp).ok();
                         failed.push((f.path.clone(), format!("{e:#}")));
                         continue;
                     }
+                    crate::util::sync_parent(&local);
                     bytes += f.size;
                     if let Err(e) = self.telescope.after_download(&local, f) {
                         log::warn!("{}: {e:#}", local.display());

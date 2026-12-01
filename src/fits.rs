@@ -827,9 +827,11 @@ pub fn write_image(
         }
         pad_to_block(&mut buf, 0);
         w.write_all(&buf)?;
-        w.flush()?;
-        drop(w);
+        let f = w.into_inner().map_err(|e| e.into_error())?;
+        crate::util::sync_file(&f)?;
+        drop(f);
         std::fs::rename(&tmp, path)?;
+        crate::util::sync_parent(path);
         Ok(())
     })();
     if written.is_err() {
@@ -888,7 +890,7 @@ pub fn rewrite_primary_header(path: &Path, header: &Header) -> Result<()> {
     if new_bytes.len() as u64 == old_len {
         let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
         f.write_all(&new_bytes)?;
-        f.flush()?;
+        crate::util::sync_file(&f)?;
         return Ok(());
     }
     let tmp = tmp_path(path);
@@ -898,10 +900,12 @@ pub fn rewrite_primary_header(path: &Path, header: &Header) -> Result<()> {
         let mut w = BufWriter::new(File::create(&tmp)?);
         w.write_all(&new_bytes)?;
         std::io::copy(&mut src, &mut w)?;
-        w.flush()?;
-        drop(w);
+        let f = w.into_inner().map_err(|e| e.into_error())?;
+        crate::util::sync_file(&f)?;
+        drop(f);
         drop(src);
         std::fs::rename(&tmp, path)?;
+        crate::util::sync_parent(path);
         Ok(())
     })();
     if written.is_err() {
