@@ -145,7 +145,7 @@ pub struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext, cfg: Config) -> Self {
-        cc.egui_ctx.style_mut(interaction_style);
+        cc.egui_ctx.global_style_mut(interaction_style);
         cc.egui_ctx.set_visuals(if cfg.theme == "light" {
             egui::Visuals::light()
         } else {
@@ -344,7 +344,8 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         self.poll_jobs(ctx);
         self.apply_ui_scale(ctx);
         if ctx.input(|i| i.viewport().close_requested())
@@ -355,7 +356,7 @@ impl eframe::App for App {
             self.confirm = Some(Confirm::QuitDuringJob);
         }
 
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
+        egui::Panel::top("tabs").show(root, |ui| {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("🔭 AstroFiler").strong());
@@ -379,7 +380,7 @@ impl eframe::App for App {
             ui.add_space(2.0);
         });
 
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::Panel::bottom("status").show(root, |ui| {
             for job in &self.jobs {
                 ui.horizontal(|ui| {
                     let (done, total, msg) = job.state.snapshot();
@@ -410,7 +411,7 @@ impl eframe::App for App {
             }
         });
 
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+        egui::CentralPanel::default().show(root, |ui| match self.tab {
             Tab::Telescopes => self.telescopes_tab(ui),
             Tab::Inbox => self.inbox_tab(ui, ctx),
             Tab::Config => {
@@ -1180,7 +1181,7 @@ impl App {
                     self.inbox_exclude_text = self.cfg.inbox_exclude.join(", ");
                     // The excludes may have changed: list the download folder anew.
                     self.local_dir = None;
-                    ctx.style_mut(interaction_style);
+                    ctx.global_style_mut(interaction_style);
                     ctx.set_visuals(if self.cfg.theme == "light" {
                         egui::Visuals::light()
                     } else {

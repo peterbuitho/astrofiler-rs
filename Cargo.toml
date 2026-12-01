@@ -38,8 +38,8 @@ walkdir = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 zstd = "0.13"
 
-eframe = { version = "0.29", optional = true }
-egui_extras = { version = "0.29", optional = true }
+eframe = { version = "0.38", optional = true }
+egui_extras = { version = "0.38", optional = true }
 rfd = { version = "0.15", optional = true }
 
 [dev-dependencies]
